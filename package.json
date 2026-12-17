@@ -25,7 +25,16 @@
     "e2e:install": "pnpm --filter @meetly/e2e exec playwright install --with-deps chromium",
     "docker:up": "docker compose up -d --build",
     "docker:down": "docker compose down",
-    "docker:logs": "docker compose logs -f"
+    "docker:logs": "docker compose logs -f",
+    "emulator:up": "docker compose -f infra/emulator/compose.yml up -d --build --wait",
+    "emulator:down": "docker compose -f infra/emulator/compose.yml down",
+    "emulator:logs": "docker compose -f infra/emulator/compose.yml logs -f",
+    "tf:emulator": "bash infra/scripts/tf-emulator.sh",
+    "tf:fmt": "terraform -chdir=infra/terraform fmt -recursive",
+    "tf:validate": "terraform -chdir=infra/terraform init -backend=false -input=false && terraform -chdir=infra/terraform validate",
+    "emulator:push": "bash infra/scripts/push-images.sh --emulator",
+    "emulator:verify": "bash infra/scripts/verify-emulator.sh",
+    "emulator:deploy": "pnpm emulator:up && pnpm tf:emulator apply -auto-approve && pnpm emulator:push && pnpm emulator:verify"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

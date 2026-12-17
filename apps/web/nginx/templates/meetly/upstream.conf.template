@@ -1,0 +1,8 @@
+# Rendered at container start by the nginx image's envsubst entrypoint into
+# /tmp/meetly/upstream.conf (NGINX_ENVSUBST_OUTPUT_DIR=/tmp keeps the root FS read-only).
+#   Docker Compose: API_UPSTREAM=api:3000        (default, service DNS name)
+#   AWS ECS:        API_UPSTREAM=127.0.0.1:3000  (sidecar in the same Fargate task)
+upstream meetly_api {
+  server ${API_UPSTREAM};
+  keepalive 32;
+}

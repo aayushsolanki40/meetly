@@ -1,0 +1,22 @@
+# Copy to production.tfvars and adjust. Usage:
+#   terraform workspace select -or-create production
+#   terraform apply -var-file=environments/production.tfvars
+environment = "prod"
+aws_region  = "us-east-1"
+
+# HTTPS is required for camera/microphone access in browsers.
+certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+public_url      = "https://meet.example.com"
+
+image_tag             = "1.0.0"
+cpu_architecture      = "ARM64" # images built on Apple silicon / Graviton; use X86_64 for amd64 builds
+wait_for_steady_state = true
+enable_deletion_protection = true
+
+app_config = {
+  max_participants = 8
+  # Strongly recommended for users behind symmetric NAT / corporate firewalls:
+  # turn_urls     = "turn:turn.example.com:3478"
+  # turn_username = "meetly"
+}
+# turn_credential = set via TF_VAR_turn_credential, never commit it

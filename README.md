@@ -46,6 +46,7 @@ screen sharing, chat, reactions, hand raise and host controls. It runs on one `d
 - [Configuration](#configuration)
 - [Testing](#testing)
 - [Deployment & operations](#deployment--operations)
+- [AWS with Terraform (and the AWS Emulator)](#aws-with-terraform-and-the-aws-emulator)
 - [Security](#security)
 - [Accessibility](#accessibility)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -59,17 +60,18 @@ screen sharing, chat, reactions, hand raise and host controls. It runs on one `d
 
 ## Highlights
 
-| Area              | What you get                                                                                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Meetings**      | One-click instant meetings or links for later · human-friendly codes (`abc-defg-hij`) · join by code, dash-less code or full link                                              |
-| **Lobby**         | Live camera preview · mic level meter · mic/camera toggles · microphone / speaker / camera pickers · remembered name & device choices · live "who's here"                      |
-| **In call**       | Adaptive 16:9 grid · 1:1 layout with floating self-view · spotlight + filmstrip · pin any tile · active-speaker highlight · auto/tiled/spotlight layouts · full screen         |
-| **Media**         | Mic mute (instant) · camera off (releases the hardware light) · screen sharing as a separate presentation stream · hot-swap devices mid-call · speaker selection (`setSinkId`) |
-| **Collaboration** | In-call chat with history for late joiners, unread badges and toasts · emoji reactions · raise hand (ordered queue)                                                            |
-| **Host controls** | First participant is host · mute others · remove participants · automatic host hand-over                                                                                       |
-| **Resilience**    | Perfect-negotiation WebRTC (glare-free renegotiation) · ICE restart on failure · Socket.IO auto-reconnect with rejoin · per-peer bitrate budgeting                             |
-| **Production**    | Validated env config · Helmet · rate limiting · payload validation on every socket event · Swagger docs · health checks · non-root, read-only containers · CSP                 |
-| **Quality**       | 120 automated tests: Jest (API + real Socket.IO e2e), Vitest (UI units), Playwright (real multi-browser WebRTC, a11y, mobile)                                                  |
+| Area              | What you get                                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Meetings**      | One-click instant meetings or links for later · human-friendly codes (`abc-defg-hij`) · join by code, dash-less code or full link                                                                      |
+| **Lobby**         | Live camera preview · mic level meter · mic/camera toggles · microphone / speaker / camera pickers · remembered name & device choices · live "who's here"                                              |
+| **In call**       | Adaptive 16:9 grid · 1:1 layout with floating self-view · spotlight + filmstrip · pin any tile · active-speaker highlight · auto/tiled/spotlight layouts · full screen                                 |
+| **Media**         | Mic mute (instant) · camera off (releases the hardware light) · screen sharing as a separate presentation stream · hot-swap devices mid-call · speaker selection (`setSinkId`)                         |
+| **Collaboration** | In-call chat with history for late joiners, unread badges and toasts · emoji reactions · raise hand (ordered queue)                                                                                    |
+| **Host controls** | First participant is host · mute others · remove participants · automatic host hand-over                                                                                                               |
+| **Resilience**    | Perfect-negotiation WebRTC (glare-free renegotiation) · ICE restart on failure · Socket.IO auto-reconnect with rejoin · per-peer bitrate budgeting                                                     |
+| **Production**    | Validated env config · Helmet · rate limiting · payload validation on every socket event · Swagger docs · health checks · non-root, read-only containers · CSP                                         |
+| **Cloud**         | Terraform for AWS (VPC, ALB with WebSockets, ECS Fargate, ECR, CloudWatch, Secrets Manager) · deployable and verified end to end on the local [AWS Emulator](#aws-with-terraform-and-the-aws-emulator) |
+| **Quality**       | 120 automated tests: Jest (API + real Socket.IO e2e), Vitest (UI units), Playwright (real multi-browser WebRTC, a11y, mobile)                                                                          |
 
 > **Naming & branding:** Meetly is an original product. The UI follows the familiar conventions of modern video-meeting
 > apps (dark stage, round controls, side panels) but uses its own name, logo, copy and illustration.
@@ -208,6 +210,10 @@ meetly/
 ├── packages/
 │   └── shared/                   # @meetly/shared — event names, DTO types, limits, meeting-code utils (ESM + CJS)
 ├── e2e/                          # Playwright suite (real WebRTC with fake media devices)
+├── infra/
+│   ├── terraform/                # AWS: network, ECR, ALB, ECS Fargate modules + environments/*.tfvars
+│   ├── emulator/                 # AWS Emulator image (signature-verified), compose file, env.sh
+│   └── scripts/                  # tf-emulator.sh, push-images.sh, verify-emulator.sh
 ├── docker-compose.yml
 ├── .github/workflows/ci.yml
 └── README.md
@@ -403,6 +409,121 @@ this mode locally.
 
 ---
 
+## AWS with Terraform (and the AWS Emulator)
+
+`infra/terraform` deploys Meetly to AWS as production-shaped infrastructure. The same code runs against
+**[AWS Emulator](https://github.com/aws/aws-emulator)**, AWS's local emulator of the AWS APIs, so the whole stack
+can be provisioned, inspected and torn down on a laptop or in CI without an AWS account.
+
+```mermaid
+flowchart LR
+    U[Browser] -->|HTTP/HTTPS + WebSocket| ALB[Application Load Balancer<br/>idle timeout 3600 s · sticky cookie]
+    subgraph VPC[VPC 10.40.0.0/16 · 2 AZs]
+      ALB
+      subgraph Task[ECS Fargate task · ARM64 · private subnets]
+        WEB[web · nginx :8080] -->|127.0.0.1:3000| API[api · NestJS :3000]
+      end
+      ALB -->|target group :8080 /healthz| WEB
+    end
+    ECR[(ECR<br/>meetly/api · meetly/web)] -. pull .-> Task
+    Task -. awslogs .-> CW[(CloudWatch Logs)]
+    SM[(Secrets Manager<br/>TURN credential)] -. secrets .-> API
+```
+
+| Module            | Resources                                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `modules/network` | VPC, public subnets (ALB) and private subnets (tasks) across `az_count` AZs, internet gateway, NAT gateway, route tables, deny-all default security group      |
+| `modules/ecr`     | `meetly/api` and `meetly/web` repositories: immutable tags, scan on push, AES-256, lifecycle policy (expire untagged after 7 days, keep the last 20)           |
+| `modules/alb`     | Internet-facing ALB, security group, `ip` target group with `/healthz` checks and cookie stickiness, HTTP listener (or HTTP→HTTPS redirect + TLS 1.3 listener) |
+| `modules/ecs`     | Cluster (Container Insights), Fargate task definition (nginx + API sidecar), service with circuit-breaker rollback, IAM execution/task roles, log group, SGs   |
+| root (`main.tf`)  | Wires the modules, injects app settings as env vars and the TURN credential from Secrets Manager                                                               |
+
+**Design notes**
+
+- **One task, two containers.** nginx and the API share the task's network namespace, so the web image's
+  `API_UPSTREAM` is set to `127.0.0.1:3000` (Compose keeps the default `api:3000`). The ALB only talks to nginx,
+  exactly like the Compose deployment.
+- **`desired_count` is 0 or 1** (validated). Meetings live in process memory, and the service deploys with
+  `minimum 0% / maximum 100%` so an old and a new task never split one meeting. Horizontal scaling needs a shared
+  Socket.IO adapter first (see [Scaling & roadmap](#scaling--roadmap)).
+- **Hardening.** Read-only root filesystems with per-container scratch volumes, all Linux capabilities dropped,
+  non-root users, least-privilege IAM (the app's task role has no permissions), the tasks' security group only
+  admits the ALB, `drop_invalid_header_fields` on the ALB, and the TURN secret never appears in the task definition.
+- **HTTPS.** Browsers only grant camera/microphone access on secure origins, so a real deployment needs
+  `certificate_arn` (ACM). Without it the ALB serves plain HTTP, which is only useful for testing.
+
+### Deploy on the AWS Emulator
+
+Prerequisites: Docker, Terraform ≥ 1.6, AWS CLI v2. On macOS the emulator runs in a container; the image is built
+from AWS's RPM, and the build **verifies the package's GPG signature** against AWS's published key fingerprint.
+
+```bash
+docker compose build          # meetly-api:1.0.0 and meetly-web:1.0.0
+pnpm emulator:deploy          # start emulator → terraform apply → push images to ECR → verify
+```
+
+That one command runs four steps you can also run on their own:
+
+| Step                       | What it does                                                                                       |
+| -------------------------- | -------------------------------------------------------------------------------------------------- |
+| `pnpm emulator:up`         | Builds and starts the emulator on `https://127.0.0.1:9297` (resource endpoints on ports 9298-9317) |
+| `pnpm tf:emulator apply`   | `terraform apply` in workspace `emulator` with `environments/emulator.tfvars` (38 resources)       |
+| `pnpm emulator:push`       | Pushes both images into the emulated ECR                                                           |
+| `pnpm emulator:verify`     | 23 checks through the AWS APIs, then pulls the images back from ECR and boots them                 |
+| `pnpm tf:emulator destroy` | Tears the stack down                                                                               |
+| `pnpm emulator:down`       | Stops the emulator (all emulated resources are deleted with it)                                    |
+
+To use the AWS CLI by hand, `source infra/emulator/env.sh` first. It points the CLI, SDKs and Terraform at the
+emulator using the credentials and CA it generates on each start (`~/.aws/emulator/9297/`). `pnpm tf:emulator`
+also takes any other Terraform command (`plan`, `output`, `state list`, …), and resets its state automatically
+when the emulator has been restarted, because the emulator keeps everything in memory.
+
+> **What the emulator does and doesn't run.** The AWS Emulator matches AWS most closely on **control-plane** APIs.
+> Every resource above is created, described, updated and destroyed exactly as on AWS, and the ALB listener and the
+> ECR registry even answer on local ports. But **ECS never starts the task's containers**, a known emulator gap
+> (`issues/things-that-do-not-work/…-ecs-containers-never-execute…` in its repository). So the service reports
+> `desired 1 / running 0`, and the ALB answers `503` (no healthy targets). It also only forwards to targets the
+> emulator itself runs, so a container outside it can't be attached. To use the app locally, use the Docker
+> Compose deployment on <http://localhost:8080>. The emulator deployment validates the infrastructure.
+>
+> Two other gaps are handled by the scripts:
+>
+> - The emulator's registry stores pushed layers but refuses manifest uploads. `push-images.sh --emulator` therefore
+>   uploads layers with `docker push` and registers the manifest through `aws ecr put-image`.
+> - Telemetry is **off** by default in `infra/emulator/compose.yml`. Set `EMULATOR_TELEMETRY=on` to share usage data with AWS.
+
+### Deploy on real AWS
+
+```bash
+cd infra/terraform
+cp environments/production.tfvars.example environments/production.tfvars   # set certificate_arn, public_url, …
+cp backend.tf.example backend.tf && terraform init                         # remote state in S3 (recommended)
+terraform workspace select -or-create production
+
+# 1. Create the registries, push images, then roll out everything else
+terraform apply -var-file=environments/production.tfvars -target=module.ecr
+cd ../.. && docker compose build && bash infra/scripts/push-images.sh && cd infra/terraform
+terraform apply -var-file=environments/production.tfvars
+
+# 2. Point DNS (Route 53 alias or CNAME) for public_url at the alb_dns_name output
+terraform output
+```
+
+Images are built for `linux/arm64` (Graviton) by default. On an x86 build host, either set `PLATFORM=linux/amd64` and
+`cpu_architecture = "X86_64"`, or build arm64 images with `docker buildx build --platform linux/arm64`. Releases use
+a new `image_tag`, because ECR tags are immutable: push the new tag, then `terraform apply -var image_tag=1.0.1`.
+
+**Inputs** (see `variables.tf` for all of them): `environment`, `aws_region`, `vpc_cidr`, `az_count`,
+`enable_nat_gateway`, `alb_ingress_cidrs`, `certificate_arn`, `public_url`, `image_tag`, `cpu_architecture`,
+`task_cpu`, `task_memory`, `desired_count`, `log_retention_days`, `app_config` (Meetly settings) and
+`turn_credential` (sensitive). **Outputs**: `app_url`, `alb_dns_name`, `alb_zone_id`, `ecr_repository_urls`,
+`images`, `ecs_cluster_name`, `ecs_service_name`, `task_definition_arn`, `log_group_name`, `vpc_id`, `target`.
+
+> TURN relays need UDP and a public IP, which an ALB can't provide. Run coturn on a small EC2 instance or use a
+> managed TURN service, and pass its URL through `app_config.turn_urls`.
+
+---
+
 ## Security
 
 - **Transport**: media is end-to-end encrypted in transit between peers (mandatory DTLS-SRTP). Signaling goes over the same origin as the app.
@@ -456,18 +577,23 @@ The current design targets meetings of **up to 8 people on a single API instance
 
 ## Scripts reference
 
-| Command                                          | Description                                          |
-| ------------------------------------------------ | ---------------------------------------------------- |
-| `pnpm dev`                                       | Run API + web + shared in watch mode                 |
-| `pnpm build`                                     | Build shared, API and web                            |
-| `pnpm start`                                     | Start the compiled API                               |
-| `pnpm lint` / `pnpm lint:fix`                    | ESLint (flat config, typescript-eslint, React hooks) |
-| `pnpm format` / `pnpm format:check`              | Prettier (+ Tailwind class sorting)                  |
-| `pnpm typecheck`                                 | `tsc` across all packages                            |
-| `pnpm test`                                      | Unit + API e2e tests                                 |
-| `pnpm test:e2e`                                  | Playwright suite (local servers)                     |
-| `pnpm test:e2e:docker`                           | Playwright suite against `http://localhost:8080`     |
-| `pnpm docker:up` / `docker:down` / `docker:logs` | Docker Compose helpers                               |
+| Command                                                | Description                                           |
+| ------------------------------------------------------ | ----------------------------------------------------- |
+| `pnpm dev`                                             | Run API + web + shared in watch mode                  |
+| `pnpm build`                                           | Build shared, API and web                             |
+| `pnpm start`                                           | Start the compiled API                                |
+| `pnpm lint` / `pnpm lint:fix`                          | ESLint (flat config, typescript-eslint, React hooks)  |
+| `pnpm format` / `pnpm format:check`                    | Prettier (+ Tailwind class sorting)                   |
+| `pnpm typecheck`                                       | `tsc` across all packages                             |
+| `pnpm test`                                            | Unit + API e2e tests                                  |
+| `pnpm test:e2e`                                        | Playwright suite (local servers)                      |
+| `pnpm test:e2e:docker`                                 | Playwright suite against `http://localhost:8080`      |
+| `pnpm docker:up` / `docker:down` / `docker:logs`       | Docker Compose helpers                                |
+| `pnpm emulator:deploy`                                 | AWS Emulator: start → Terraform apply → push → verify |
+| `pnpm emulator:up` / `emulator:down` / `emulator:logs` | AWS Emulator container helpers                        |
+| `pnpm tf:emulator <terraform command>`                 | Terraform against the emulator (`plan`, `apply`, …)   |
+| `pnpm emulator:push` / `emulator:verify`               | Push images to emulated ECR / smoke-test the stack    |
+| `pnpm tf:fmt` / `tf:validate`                          | Format / validate the Terraform code                  |
 
 ---
 

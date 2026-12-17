@@ -1,0 +1,11 @@
+# Remote state for shared / production use. Copy to backend.tf, create the bucket
+# first (versioning + encryption on), then run `terraform init -migrate-state`.
+terraform {
+  backend "s3" {
+    bucket       = "my-org-terraform-state"
+    key          = "meetly/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}

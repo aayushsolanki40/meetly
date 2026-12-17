@@ -20,3 +20,12 @@ e2e/.cache/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/terraform.tfstate*
+infra/terraform/terraform.tfstate.d/
+infra/terraform/*.tfplan
+infra/terraform/backend.tf
+infra/terraform/environments/*.tfvars
+!infra/terraform/environments/emulator.tfvars

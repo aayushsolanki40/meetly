@@ -33,6 +33,12 @@ LABEL org.opencontainers.image.title="meetly-web" \
       org.opencontainers.image.licenses="MIT"
 COPY apps/web/nginx/default.conf /etc/nginx/conf.d/default.conf
 COPY apps/web/nginx/security-headers.conf /etc/nginx/snippets/security-headers.conf
+COPY apps/web/nginx/templates /etc/nginx/templates
+# API_UPSTREAM: host:port of the Meetly API (Compose service name by default).
+# Templates render into /tmp so the container keeps a read-only root filesystem.
+ENV API_UPSTREAM=api:3000 \
+    NGINX_ENVSUBST_OUTPUT_DIR=/tmp \
+    NGINX_ENVSUBST_FILTER=API_UPSTREAM
 COPY --from=build /repo/apps/web/dist /usr/share/nginx/html
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \

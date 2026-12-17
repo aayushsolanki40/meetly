@@ -1,0 +1,41 @@
+# AWS Emulator — local AWS API endpoint for the Terraform stack in infra/terraform.
+#   docker compose -f infra/emulator/compose.yml up -d --build --wait
+#
+# HTTPS on https://127.0.0.1:9297 with a CA generated per run in
+# ~/.aws/emulator/9297/ (ca.pem, emulator_credentials, config). HOME is passed
+# through so those paths are identical inside and outside the container.
+# All state is in memory: stopping the emulator deletes every resource.
+name: meetly-aws-emulator
+
+services:
+  aws-emulator:
+    build: .
+    image: meetly/aws-emulator:latest
+    # Must be able to write to the bind-mounted ~/.aws/emulator (on Linux, use your uid).
+    user: '${EMULATOR_UID:-1000}:${EMULATOR_GID:-1000}'
+    command:
+      - --port
+      - '${EMULATOR_PORT:-9297}'
+      # Off by default for local development; set EMULATOR_TELEMETRY=on to share usage data with AWS.
+      - --telemetry
+      - '${EMULATOR_TELEMETRY:-off}'
+    environment:
+      HOME: ${HOME}
+      # Resources with their own endpoint (ALB listeners, the ECR registry, …) bind
+      # ports from this range; it is published 1:1 so they are reachable from the host.
+      EMULATOR_LISTENER_PORT_RANGE: ${EMULATOR_LISTENER_PORT_RANGE:-9298-9317}
+    volumes:
+      - ${HOME}/.aws/emulator:${HOME}/.aws/emulator
+    ports:
+      - '127.0.0.1:${EMULATOR_PORT:-9297}:${EMULATOR_PORT:-9297}'
+      - '127.0.0.1:${EMULATOR_LISTENER_PORT_RANGE:-9298-9317}:${EMULATOR_LISTENER_PORT_RANGE:-9298-9317}'
+    mem_limit: 2g
+    memswap_limit: 2g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ['CMD', 'curl', '-fsk', 'https://127.0.0.1:${EMULATOR_PORT:-9297}/__admin/health']
+      interval: 5s
+      timeout: 3s
+      retries: 20
