@@ -1,0 +1,86 @@
+# Meetly — local / single-host production deployment.
+#   docker compose up -d --build        → http://localhost:8080
+#   docker compose --profile turn up -d → also starts a coturn TURN relay
+name: meetly
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: { max-size: '10m', max-file: '3' }
+
+services:
+  api:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: meetly-api:1.0.0
+    read_only: true
+    tmpfs: [/tmp]
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      API_PORT: 3000
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      MAX_PARTICIPANTS: ${MAX_PARTICIPANTS:-8}
+      ROOM_TTL_MINUTES: ${ROOM_TTL_MINUTES:-1440}
+      CHAT_HISTORY_LIMIT: ${CHAT_HISTORY_LIMIT:-200}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-300}
+      STUN_URLS: ${STUN_URLS-stun:stun.l.google.com:19302}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_USERNAME: ${TURN_USERNAME:-}
+      TURN_CREDENTIAL: ${TURN_CREDENTIAL:-}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
+      LOG_LEVEL: ${LOG_LEVEL:-log}
+    expose: ['3000']
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/api/health']
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: meetly-web:1.0.0
+    read_only: true
+    tmpfs: [/tmp]
+    ports:
+      - '${WEB_PORT:-8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:8080/healthz']
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  # Optional TURN relay for participants behind symmetric NATs / strict firewalls.
+  # Set TURN_URLS=turn:<public-host>:3478, TURN_USERNAME, TURN_CREDENTIAL in .env.
+  turn:
+    profiles: [turn]
+    image: coturn/coturn:4.6-alpine
+    restart: unless-stopped
+    command:
+      - -n
+      - --listening-port=3478
+      - --fingerprint
+      - --lt-cred-mech
+      - --user=${TURN_USERNAME:-meetly}:${TURN_CREDENTIAL:-change-me}
+      - --realm=meetly.local
+      - --min-port=49160
+      - --max-port=49200
+      - --no-cli
+      - --no-tls
+      - --no-dtls
+    ports:
+      - '3478:3478/udp'
+      - '3478:3478/tcp'
+      - '49160-49200:49160-49200/udp'

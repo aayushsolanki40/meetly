@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+e2e/test-results
+e2e/playwright-report
+.git
+.github
+docs
+*.md
+!apps/**/README.md
+.env

@@ -1,0 +1,23 @@
+{
+  "name": "@meetly/e2e",
+  "version": "1.0.0",
+  "private": true,
+  "description": "End-to-end tests for Meetly (Playwright, real WebRTC with fake media devices).",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:docker": "BASE_URL=http://localhost:8080 playwright test",
+    "test:headed": "playwright test --headed",
+    "test:ui": "playwright test --ui",
+    "report": "playwright show-report",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.2",
+    "@meetly/shared": "workspace:*",
+    "@playwright/test": "^1.55.0",
+    "@types/node": "^22.18.0",
+    "typescript": "~5.9.3"
+  }
+}

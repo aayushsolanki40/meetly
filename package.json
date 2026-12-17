@@ -1,0 +1,43 @@
+{
+  "name": "meetly",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Meetly \u2014 production-grade WebRTC video conferencing (NestJS + React) in a pnpm monorepo.",
+  "license": "MIT",
+  "packageManager": "pnpm@12.6.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @meetly/shared build && pnpm --parallel --filter @meetly/api --filter @meetly/web --filter @meetly/shared dev",
+    "build": "pnpm --filter @meetly/shared build && pnpm --filter @meetly/api --filter @meetly/web build",
+    "start": "pnpm --filter @meetly/api start:prod",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --filter=!@meetly/e2e test",
+    "test:unit": "pnpm test",
+    "test:e2e": "pnpm --filter @meetly/e2e test",
+    "test:e2e:docker": "pnpm --filter @meetly/e2e test:docker",
+    "e2e:install": "pnpm --filter @meetly/e2e exec playwright install --with-deps chromium",
+    "docker:up": "docker compose up -d --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.1.8",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "eslint-plugin-react-refresh": "^0.4.20",
+    "globals": "^16.4.0",
+    "prettier": "^3.6.2",
+    "prettier-plugin-tailwindcss": "^0.6.14",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.76.0"
+  },
+  "type": "module"
+}
